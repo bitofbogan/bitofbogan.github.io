@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Convertidor por Lotes DOCX ↔ PDF (Hasta 30 archivos)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-2: #0f172a;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --ok: #22c55e;
+      --warn: #eab308;
+      --err: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px 16px;
+    }
+
+    .app {
+      max-width: 860px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.4rem;
+    }
+
+    .subtitle {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .mode-bar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+
+    .mode-btn {
+      flex: 1;
+      min-width: 180px;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+
+    .mode-btn.active {
+      background: var(--accent);
+      color: #062033;
+      border-color: var(--accent);
+    }
+
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      padding: 26px 16px;
+      text-align: center;
+      background: rgba(15, 23, 42, 0.55);
+      cursor: pointer;
+      transition: 0.15s ease;
+      margin-bottom: 16px;
+    }
+
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+    }
+
+    .dropzone strong {
+      display: block;
+      font-size: 1rem;
+      margin-bottom: 4px;
+    }
+
+    .dropzone span {
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .counter {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+    }
+
+    button.action-btn {
+      padding: 10px 16px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--card-2);
+      color: var(--text);
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #062033;
+      border-color: var(--accent);
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .progress-wrap {
+      width: 100%;
+      height: 10px;
+      background: var(--card-2);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.2s ease;
+    }
+
+    .file-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-height: 360px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .file-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      font-size: 0.88rem;
+    }
+
+    .file-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .badge {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .st-pending { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+    .st-working { background: rgba(234, 179, 8, 0.2); color: var(--warn); }
+    .st-done    { background: rgba(34, 197, 94, 0.2); color: var(--ok); }
+    .st-error   { background: rgba(239, 68, 68, 0.2); color: var(--err); }
+
+    .note {
+      margin-top: 16px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Convertidor por Lotes DOCX ↔ PDF</h1>
+    <p class="subtitle">Sube hasta 30 archivos en fila y descarga cada convertido uno por uno directamente en tu navegador.</p>
+
+    <div class="mode-bar">
+      <button id="modeDocxToPdf" class="mode-btn active" type="button">DOCX → PDF (uno por uno)</button>
+      <button id="modePdfToDocx" class="mode-btn" type="button">PDF → DOCX (uno por uno)</button>
+    </div>
+
+    <div id="dropzone" class="dropzone" tabindex="0">
+      <strong id="dropTitle">Arrastra tus archivos .docx aquí o haz clic para elegir</strong>
+      <span id="dropHint">Máximo 30 archivos por lote · Procesamiento local en tu equipo</span>
+      <input id="fileInput" type="file" accept=".docx" multiple />
+    </div>
+
+    <div class="toolbar">
+      <div id="counter" class="counter">0 / 30 archivos en fila</div>
+      <div class="actions">
+        <button id="clearBtn" class="action-btn" type="button" disabled>Limpiar fila</button>
+        <button id="startBtn" class="action-btn primary" type="button" disabled>Convertir uno por uno</button>
+      </div>
+    </div>
+
+    <div class="progress-wrap">
+      <div id="progressBar" class="progress-bar"></div>
+    </div>
+
+    <ul id="fileList" class="file-list"></ul>
+
+    <div class="note">
+      Tip: Si el navegador te pregunta si permites varias descargas automáticas, selecciona <strong>Permitir</strong> para que baje los archivos uno a uno sin detenerse.
+    </div>
+  </div>
+
+  <!-- Librerías client-side -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.13.0/mammoth.browser.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script type="module">
+    import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
+    import docx from 'https://cdn.jsdelivr.net/npm/docx@9.16.2/+esm';
+
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+
+    const MAX_FILES = 30;
+    let mode = 'docx2pdf'; // 'docx2pdf' | 'pdf2docx'
+    let queue = []; // { id, file, status, message }
+    let isRunning = false;
+
+    const modeDocxBtn = document.getElementById('modeDocxToPdf');
+    const modePdfBtn = document.getElementById('modePdfToDocx');
+    const dropzone = document.getElementById('dropzone');
+    const dropTitle = document.getElementById('dropTitle');
+    const dropHint = document.getElementById('dropHint');
+    const fileInput = document.getElementById('fileInput');
+    const counter = document.getElementById('counter');
+    const clearBtn = document.getElementById('clearBtn');
+    const startBtn = document.getElementById('startBtn');
+    const progressBar = document.getElementById('progressBar');
+    const fileList = document.getElementById('fileList');
+
+    function setMode(newMode) {
+      if (isRunning) return;
+      mode = newMode;
+      queue = [];
+      progressBar.style.width = '0%';
+
+      if (mode === 'docx2pdf') {
+        modeDocxBtn.classList.add('active');
+        modePdfBtn.classList.remove('active');
+        fileInput.accept = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        dropTitle.textContent = 'Arrastra tus archivos .docx aquí o haz clic para elegir';
+        dropHint.textContent = 'Máximo 30 archivos .docx por lote · Genera un .pdf por archivo';
+      } else {
+        modePdfBtn.classList.add('active');
+        modeDocxBtn.classList.remove('active');
+        fileInput.accept = '.pdf,application/pdf';
+        dropTitle.textContent = 'Arrastra tus archivos .pdf aquí o haz clic para elegir';
+        dropHint.textContent = 'Máximo 30 archivos .pdf por lote · Genera un .docx por archivo';
+      }
+      renderList();
+    }
+
+    function addFiles(incomingFiles) {
+      if (isRunning) return;
+      const expectedExt = mode === 'docx2pdf' ? '.docx' : '.pdf';
+
+      const valid = Array.from(incomingFiles).filter(f =>
+        f.name.toLowerCase().endsWith(expectedExt)
+      );
+
+      if (valid.length === 0) {
+        alert(`Selecciona archivos ${expectedExt} válidos.`);
+        return;
+      }
+
+      const availableSlots = MAX_FILES - queue.length;
+      if (availableSlots <= 0) {
+        alert(`Ya alcanzaste el límite de ${MAX_FILES} archivos en fila.`);
+        return;
+      }
+
+      const toAdd = valid.slice(0, availableSlots);
+      if (valid.length > availableSlots) {
+        alert(`Solo se agregaron ${availableSlots} archivo(s) porque el límite máximo es de ${MAX_FILES} por lote.`);
+      }
+
+      for (const file of toAdd) {
+        queue.push({
+          id: crypto.randomUUID(),
+          file,
+          status: 'pending',
+          message: 'En espera'
+        });
+      }
+
+      renderList();
+    }
+
+    function renderList() {
+      counter.textContent = `${queue.length} / ${MAX_FILES} archivos en fila`;
+      clearBtn.disabled = isRunning || queue.length === 0;
+      startBtn.disabled = isRunning || queue.length === 0;
+
+      fileList.innerHTML = '';
+      for (const item of queue) {
+        const li = document.createElement('li');
+        li.className = 'file-item';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'file-name';
+        nameSpan.title = item.file.name;
+        nameSpan.textContent = item.file.name;
+
+        const badge = document.createElement('span');
+        badge.className = `badge st-${item.status}`;
+        badge.textContent = item.message;
+
+        li.appendChild(nameSpan);
+        li.appendChild(badge);
+        fileList.appendChild(li);
+      }
+    }
+
+    function baseNameWithoutExt(filename) {
+      return filename.replace(/\.[^/.]+$/, '');
+    }
+
+    function triggerDownload(blob, outFilename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = outFilename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+
+    async function convertSingleDocxToPdf(file) {
+      const { jsPDF } = window.jspdf;
+      const arrayBuffer = await file.arrayBuffer();
+      const extracted = await mammoth.extractRawText({ arrayBuffer });
+      const text = (extracted.value || '').replace(/\r\n/g, '\n').trim() || '(Documento vacío)';
+
+      const doc = new jsPDF({ unit: 'pt', format: 'letter' });
+      const margin = 48;
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const maxWidth = pageWidth - margin * 2;
+      const lineHeight = 16;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(11);
+
+      let y = margin;
+      const lines = doc.splitTextToSize(text, maxWidth);
+
+      for (const line of lines) {
+        if (y + lineHeight > pageHeight - margin) {
+          doc.addPage();
+          y = margin;
+        }
+        doc.text(line, margin, y);
+        y += lineHeight;
+      }
+
+      const pdfBlob = doc.output('blob');
+      triggerDownload(pdfBlob, `${baseNameWithoutExt(file.name)}.pdf`);
+    }
+
+    async function convertSinglePdfToDocx(file) {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const paragraphs = [];
+
+      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        const page = await pdf.getPage(pageNum);
+        const content = await page.getTextContent();
+
+        // Reconstruye líneas aproximadas usando coordenada Y
+        const rows = new Map();
+        for (const item of content.items) {
+          if (!('str' in item) || !item.str.trim()) continue;
+          const yKey = Math.round(item.transform[5] / 4) * 4;
+          if (!rows.has(yKey)) rows.set(yKey, []);
+          rows.get(yKey).push({ x: item.transform[4], str: item.str });
+        }
+
+        const sortedY = Array.from(rows.keys()).sort((a, b) => b - a);
+        const pageLines = sortedY.map(y =>
+          rows.get(y)
+            .sort((a, b) => a.x - b.x)
+            .map(seg => seg.str)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+        ).filter(Boolean);
+
+        paragraphs.push(
+          new docx.Paragraph({
+            children: [new docx.TextRun({ text: `--- Página ${pageNum} ---`, bold: true })],
+            spacing: { before: 160, after: 80 }
+          })
+        );
+
+        if (pageLines.length === 0) {
+          paragraphs.push(
+            new docx.Paragraph({
+              children: [new docx.TextRun('(Sin texto extraíble en esta página)')],
+              spacing: { after: 120 }
+            })
+          );
+        } else {
+          for (const line of pageLines) {
+            paragraphs.push(
+              new docx.Paragraph({
+                children: [new docx.TextRun(line)],
+                spacing: { after: 80 }
+              })
+            );
+          }
+        }
+      }
+
+      const wordDoc = new docx.Document({
+        sections: [{ children: paragraphs }]
+      });
+
+      const docxBlob = await docx.Packer.toBlob(wordDoc);
+      triggerDownload(docxBlob, `${baseNameWithoutExt(file.name)}.docx`);
+    }
+
+    async function processQueueOneByOne() {
+      if (isRunning || queue.length === 0) return;
+      isRunning = true;
+      renderList();
+
+      let doneCount = 0;
+
+      for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        item.status = 'working';
+        item.message = `Convirtiendo (${i + 1}/${queue.length})...`;
+        renderList();
+
+        try {
+          if (mode === 'docx2pdf') {
+            await convertSingleDocxToPdf(item.file);
+          } else {
+            await convertSinglePdfToDocx(item.file);
+          }
+          item.status = 'done';
+          item.message = 'Descargado';
+        } catch (err) {
+          console.error(err);
+          item.status = 'error';
+          item.message = 'Error al convertir';
+        }
+
+        doneCount++;
+        progressBar.style.width = `${Math.round((doneCount / queue.length) * 100)}%`;
+        renderList();
+
+        // Pequeña pausa entre descargas para evitar saturación del navegador
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+
+      isRunning = false;
+      renderList();
+    }
+
+    modeDocxBtn.addEventListener('click', () => setMode('docx2pdf'));
+    modePdfBtn.addEventListener('click', () => setMode('pdf2docx'));
+
+    dropzone.addEventListener('click', () => {
+      if (!isRunning) fileInput.click();
+    });
+
+    dropzone.addEventListener('keydown', e => {
+      if ((e.key === 'Enter' || e.key === ' ') && !isRunning) {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+
+    fileInput.addEventListener('change', e => {
+      addFiles(e.target.files);
+      fileInput.value = '';
+    });
+
+    dropzone.addEventListener('dragover', e => {
+      e.preventDefault();
+      if (!isRunning) dropzone.classList.add('dragover');
+    });
+
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('dragover');
+    });
+
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      addFiles(e.dataTransfer.files);
+    });
+
+    clearBtn.addEventListener('click', () => {
+      if (isRunning) return;
+      queue = [];
+      progressBar.style.width = '0%';
+      renderList();
+    });
+
+    startBtn.addEventListener('click', processQueueOneByOne);
+  </script>
+</body>
+</html>
