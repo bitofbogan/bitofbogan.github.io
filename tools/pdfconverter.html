@@ -85,11 +85,12 @@
       cursor: pointer;
       transition: 0.15s ease;
       margin-bottom: 16px;
+      user-select: none;
     }
 
     .dropzone.dragover {
       border-color: var(--accent);
-      background: rgba(56, 189, 248, 0.1);
+      background: rgba(56, 189, 248, 0.12);
     }
 
     .dropzone strong {
@@ -228,10 +229,10 @@
       <button id="modePdfToDocx" class="mode-btn" type="button">PDF → DOCX (uno por uno)</button>
     </div>
 
-    <div id="dropzone" class="dropzone" tabindex="0">
+    <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Seleccionar o arrastrar archivos">
       <strong id="dropTitle">Arrastra tus archivos .docx aquí o haz clic para elegir</strong>
-      <span id="dropHint">Máximo 30 archivos por lote · Procesamiento local en tu equipo</span>
-      <input id="fileInput" type="file" accept=".docx" multiple />
+      <span id="dropHint">Máximo 30 archivos .docx por lote · Genera un .pdf por archivo</span>
+      <input id="fileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple />
     </div>
 
     <div class="toolbar">
@@ -249,310 +250,21 @@
     <ul id="fileList" class="file-list"></ul>
 
     <div class="note">
-      Tip: Si el navegador te pregunta si permites varias descargas automáticas, selecciona <strong>Permitir</strong> para que baje los archivos uno a uno sin detenerse.
+      Tip: Si tu navegador te pide permiso para descargar varios archivos seguidos, dale clic en <strong>Permitir</strong> para que los baje todos sin pausarse.
     </div>
   </div>
 
-  <!-- Librerías client-side -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.13.0/mammoth.browser.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script type="module">
-    import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
-    import docx from 'https://cdn.jsdelivr.net/npm/docx@9.16.2/+esm';
+  <!-- Librerías UMD clásicas (compatibles al abrir directamente o en GitHub Pages) -->
+  <script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
 
-    pdfjsLib.GlobalWorkerOptions.workerSrc =
-      'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+  <script>
+    (function () {
+      const MAX_FILES = 30;
+      let mode = 'docx2pdf';
+      let queue = [];
+      let isRunning = false;
 
-    const MAX_FILES = 30;
-    let mode = 'docx2pdf'; // 'docx2pdf' | 'pdf2docx'
-    let queue = []; // { id, file, status, message }
-    let isRunning = false;
-
-    const modeDocxBtn = document.getElementById('modeDocxToPdf');
-    const modePdfBtn = document.getElementById('modePdfToDocx');
-    const dropzone = document.getElementById('dropzone');
-    const dropTitle = document.getElementById('dropTitle');
-    const dropHint = document.getElementById('dropHint');
-    const fileInput = document.getElementById('fileInput');
-    const counter = document.getElementById('counter');
-    const clearBtn = document.getElementById('clearBtn');
-    const startBtn = document.getElementById('startBtn');
-    const progressBar = document.getElementById('progressBar');
-    const fileList = document.getElementById('fileList');
-
-    function setMode(newMode) {
-      if (isRunning) return;
-      mode = newMode;
-      queue = [];
-      progressBar.style.width = '0%';
-
-      if (mode === 'docx2pdf') {
-        modeDocxBtn.classList.add('active');
-        modePdfBtn.classList.remove('active');
-        fileInput.accept = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-        dropTitle.textContent = 'Arrastra tus archivos .docx aquí o haz clic para elegir';
-        dropHint.textContent = 'Máximo 30 archivos .docx por lote · Genera un .pdf por archivo';
-      } else {
-        modePdfBtn.classList.add('active');
-        modeDocxBtn.classList.remove('active');
-        fileInput.accept = '.pdf,application/pdf';
-        dropTitle.textContent = 'Arrastra tus archivos .pdf aquí o haz clic para elegir';
-        dropHint.textContent = 'Máximo 30 archivos .pdf por lote · Genera un .docx por archivo';
-      }
-      renderList();
-    }
-
-    function addFiles(incomingFiles) {
-      if (isRunning) return;
-      const expectedExt = mode === 'docx2pdf' ? '.docx' : '.pdf';
-
-      const valid = Array.from(incomingFiles).filter(f =>
-        f.name.toLowerCase().endsWith(expectedExt)
-      );
-
-      if (valid.length === 0) {
-        alert(`Selecciona archivos ${expectedExt} válidos.`);
-        return;
-      }
-
-      const availableSlots = MAX_FILES - queue.length;
-      if (availableSlots <= 0) {
-        alert(`Ya alcanzaste el límite de ${MAX_FILES} archivos en fila.`);
-        return;
-      }
-
-      const toAdd = valid.slice(0, availableSlots);
-      if (valid.length > availableSlots) {
-        alert(`Solo se agregaron ${availableSlots} archivo(s) porque el límite máximo es de ${MAX_FILES} por lote.`);
-      }
-
-      for (const file of toAdd) {
-        queue.push({
-          id: crypto.randomUUID(),
-          file,
-          status: 'pending',
-          message: 'En espera'
-        });
-      }
-
-      renderList();
-    }
-
-    function renderList() {
-      counter.textContent = `${queue.length} / ${MAX_FILES} archivos en fila`;
-      clearBtn.disabled = isRunning || queue.length === 0;
-      startBtn.disabled = isRunning || queue.length === 0;
-
-      fileList.innerHTML = '';
-      for (const item of queue) {
-        const li = document.createElement('li');
-        li.className = 'file-item';
-
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'file-name';
-        nameSpan.title = item.file.name;
-        nameSpan.textContent = item.file.name;
-
-        const badge = document.createElement('span');
-        badge.className = `badge st-${item.status}`;
-        badge.textContent = item.message;
-
-        li.appendChild(nameSpan);
-        li.appendChild(badge);
-        fileList.appendChild(li);
-      }
-    }
-
-    function baseNameWithoutExt(filename) {
-      return filename.replace(/\.[^/.]+$/, '');
-    }
-
-    function triggerDownload(blob, outFilename) {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = outFilename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-    }
-
-    async function convertSingleDocxToPdf(file) {
-      const { jsPDF } = window.jspdf;
-      const arrayBuffer = await file.arrayBuffer();
-      const extracted = await mammoth.extractRawText({ arrayBuffer });
-      const text = (extracted.value || '').replace(/\r\n/g, '\n').trim() || '(Documento vacío)';
-
-      const doc = new jsPDF({ unit: 'pt', format: 'letter' });
-      const margin = 48;
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const pageHeight = doc.internal.pageSize.getHeight();
-      const maxWidth = pageWidth - margin * 2;
-      const lineHeight = 16;
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(11);
-
-      let y = margin;
-      const lines = doc.splitTextToSize(text, maxWidth);
-
-      for (const line of lines) {
-        if (y + lineHeight > pageHeight - margin) {
-          doc.addPage();
-          y = margin;
-        }
-        doc.text(line, margin, y);
-        y += lineHeight;
-      }
-
-      const pdfBlob = doc.output('blob');
-      triggerDownload(pdfBlob, `${baseNameWithoutExt(file.name)}.pdf`);
-    }
-
-    async function convertSinglePdfToDocx(file) {
-      const arrayBuffer = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      const paragraphs = [];
-
-      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-        const page = await pdf.getPage(pageNum);
-        const content = await page.getTextContent();
-
-        // Reconstruye líneas aproximadas usando coordenada Y
-        const rows = new Map();
-        for (const item of content.items) {
-          if (!('str' in item) || !item.str.trim()) continue;
-          const yKey = Math.round(item.transform[5] / 4) * 4;
-          if (!rows.has(yKey)) rows.set(yKey, []);
-          rows.get(yKey).push({ x: item.transform[4], str: item.str });
-        }
-
-        const sortedY = Array.from(rows.keys()).sort((a, b) => b - a);
-        const pageLines = sortedY.map(y =>
-          rows.get(y)
-            .sort((a, b) => a.x - b.x)
-            .map(seg => seg.str)
-            .join(' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-        ).filter(Boolean);
-
-        paragraphs.push(
-          new docx.Paragraph({
-            children: [new docx.TextRun({ text: `--- Página ${pageNum} ---`, bold: true })],
-            spacing: { before: 160, after: 80 }
-          })
-        );
-
-        if (pageLines.length === 0) {
-          paragraphs.push(
-            new docx.Paragraph({
-              children: [new docx.TextRun('(Sin texto extraíble en esta página)')],
-              spacing: { after: 120 }
-            })
-          );
-        } else {
-          for (const line of pageLines) {
-            paragraphs.push(
-              new docx.Paragraph({
-                children: [new docx.TextRun(line)],
-                spacing: { after: 80 }
-              })
-            );
-          }
-        }
-      }
-
-      const wordDoc = new docx.Document({
-        sections: [{ children: paragraphs }]
-      });
-
-      const docxBlob = await docx.Packer.toBlob(wordDoc);
-      triggerDownload(docxBlob, `${baseNameWithoutExt(file.name)}.docx`);
-    }
-
-    async function processQueueOneByOne() {
-      if (isRunning || queue.length === 0) return;
-      isRunning = true;
-      renderList();
-
-      let doneCount = 0;
-
-      for (let i = 0; i < queue.length; i++) {
-        const item = queue[i];
-        item.status = 'working';
-        item.message = `Convirtiendo (${i + 1}/${queue.length})...`;
-        renderList();
-
-        try {
-          if (mode === 'docx2pdf') {
-            await convertSingleDocxToPdf(item.file);
-          } else {
-            await convertSinglePdfToDocx(item.file);
-          }
-          item.status = 'done';
-          item.message = 'Descargado';
-        } catch (err) {
-          console.error(err);
-          item.status = 'error';
-          item.message = 'Error al convertir';
-        }
-
-        doneCount++;
-        progressBar.style.width = `${Math.round((doneCount / queue.length) * 100)}%`;
-        renderList();
-
-        // Pequeña pausa entre descargas para evitar saturación del navegador
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-
-      isRunning = false;
-      renderList();
-    }
-
-    modeDocxBtn.addEventListener('click', () => setMode('docx2pdf'));
-    modePdfBtn.addEventListener('click', () => setMode('pdf2docx'));
-
-    dropzone.addEventListener('click', () => {
-      if (!isRunning) fileInput.click();
-    });
-
-    dropzone.addEventListener('keydown', e => {
-      if ((e.key === 'Enter' || e.key === ' ') && !isRunning) {
-        e.preventDefault();
-        fileInput.click();
-      }
-    });
-
-    fileInput.addEventListener('change', e => {
-      addFiles(e.target.files);
-      fileInput.value = '';
-    });
-
-    dropzone.addEventListener('dragover', e => {
-      e.preventDefault();
-      if (!isRunning) dropzone.classList.add('dragover');
-    });
-
-    dropzone.addEventListener('dragleave', () => {
-      dropzone.classList.remove('dragover');
-    });
-
-    dropzone.addEventListener('drop', e => {
-      e.preventDefault();
-      dropzone.classList.remove('dragover');
-      addFiles(e.dataTransfer.files);
-    });
-
-    clearBtn.addEventListener('click', () => {
-      if (isRunning) return;
-      queue = [];
-      progressBar.style.width = '0%';
-      renderList();
-    });
-
-    startBtn.addEventListener('click', processQueueOneByOne);
-  </script>
-</body>
-</html>
+      const modeDocxBtn = document
