@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Convertidor por Lotes DOCX ↔ PDF (Hasta 30 archivos)</title>
+  <title>Convertidor DOCX ↔ PDF (Hasta 30 archivos)</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -60,14 +60,13 @@
     .mode-btn {
       flex: 1;
       min-width: 180px;
-      padding: 11px 14px;
+      padding: 12px 14px;
       border-radius: 10px;
       border: 1px solid var(--border);
       background: var(--card-2);
       color: var(--text);
       font-weight: 600;
       cursor: pointer;
-      transition: 0.15s ease;
     }
 
     .mode-btn.active {
@@ -76,36 +75,45 @@
       border-color: var(--accent);
     }
 
+    /* Dropzone con input nativo superpuesto: imposible que el navegador lo bloquee */
     .dropzone {
+      position: relative;
       border: 2px dashed var(--border);
       border-radius: 12px;
-      padding: 26px 16px;
+      padding: 30px 16px;
       text-align: center;
       background: rgba(15, 23, 42, 0.55);
-      cursor: pointer;
-      transition: 0.15s ease;
       margin-bottom: 16px;
-      user-select: none;
+      transition: 0.15s ease;
     }
 
+    .dropzone:hover,
     .dropzone.dragover {
       border-color: var(--accent);
       background: rgba(56, 189, 248, 0.12);
+    }
+
+    .dropzone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+      z-index: 5;
     }
 
     .dropzone strong {
       display: block;
       font-size: 1rem;
       margin-bottom: 4px;
+      pointer-events: none;
     }
 
     .dropzone span {
       color: var(--muted);
       font-size: 0.85rem;
-    }
-
-    input[type="file"] {
-      display: none;
+      pointer-events: none;
     }
 
     .toolbar {
@@ -222,24 +230,28 @@
 <body>
   <div class="app">
     <h1>Convertidor por Lotes DOCX ↔ PDF</h1>
-    <p class="subtitle">Sube hasta 30 archivos en fila y descarga cada convertido uno por uno directamente en tu navegador.</p>
+    <p class="subtitle">Sube hasta 30 archivos en fila y descarga cada convertido uno por uno.</p>
 
     <div class="mode-bar">
-      <button id="modeDocxToPdf" class="mode-btn active" type="button">DOCX → PDF (uno por uno)</button>
-      <button id="modePdfToDocx" class="mode-btn" type="button">PDF → DOCX (uno por uno)</button>
+      <button id="modeDocxToPdf" class="mode-btn active" type="button" onclick="cambiarModo('docx2pdf')">DOCX → PDF (uno por uno)</button>
+      <button id="modePdfToDocx" class="mode-btn" type="button" onclick="cambiarModo('pdf2docx')">PDF → DOCX (uno por uno)</button>
     </div>
 
-    <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Seleccionar o arrastrar archivos">
+    <div id="dropzone" class="dropzone"
+         ondragenter="this.classList.add('dragover')"
+         ondragover="event.preventDefault(); this.classList.add('dragover')"
+         ondragleave="this.classList.remove('dragover')"
+         ondrop="this.classList.remove('dragover')">
+      <input id="fileInput" type="file" accept=".docx" multiple onchange="agregarArchivos(this.files); this.value='';" />
       <strong id="dropTitle">Arrastra tus archivos .docx aquí o haz clic para elegir</strong>
       <span id="dropHint">Máximo 30 archivos .docx por lote · Genera un .pdf por archivo</span>
-      <input id="fileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple />
     </div>
 
     <div class="toolbar">
       <div id="counter" class="counter">0 / 30 archivos en fila</div>
       <div class="actions">
-        <button id="clearBtn" class="action-btn" type="button" disabled>Limpiar fila</button>
-        <button id="startBtn" class="action-btn primary" type="button" disabled>Convertir uno por uno</button>
+        <button id="clearBtn" class="action-btn" type="button" onclick="limpiarFila()" disabled>Limpiar fila</button>
+        <button id="startBtn" class="action-btn primary" type="button" onclick="iniciarConversion()" disabled>Convertir uno por uno</button>
       </div>
     </div>
 
@@ -250,21 +262,276 @@
     <ul id="fileList" class="file-list"></ul>
 
     <div class="note">
-      Tip: Si tu navegador te pide permiso para descargar varios archivos seguidos, dale clic en <strong>Permitir</strong> para que los baje todos sin pausarse.
+      Tip: Si tu navegador te pide permiso para descargar varios archivos seguidos, dale clic en <strong>Permitir</strong>.
     </div>
   </div>
 
-  <!-- Librerías UMD clásicas (compatibles al abrir directamente o en GitHub Pages) -->
-  <script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
-
+  <!-- Lógica de interfaz independiente: funciona aunque los CDNs tarden en responder -->
   <script>
-    (function () {
-      const MAX_FILES = 30;
-      let mode = 'docx2pdf';
-      let queue = [];
-      let isRunning = false;
+    var MAX_FILES = 30;
+    var modoActual = 'docx2pdf';
+    var cola = [];
+    var ejecutando = false;
 
-      const modeDocxBtn = document
+    function cambiarModo(nuevoModo) {
+      if (ejecutando) return;
+      modoActual = nuevoModo;
+      cola = [];
+      document.getElementById('progressBar').style.width = '0%';
+
+      var btnDocx = document.getElementById('modeDocxToPdf');
+      var btnPdf = document.getElementById('modePdfToDocx');
+      var input = document.getElementById('fileInput');
+      var title = document.getElementById('dropTitle');
+      var hint = document.getElementById('dropHint');
+
+      if (modoActual === 'docx2pdf') {
+        btnDocx.classList.add('active');
+        btnPdf.classList.remove('active');
+        input.accept = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        title.textContent = 'Arrastra tus archivos .docx aquí o haz clic para elegir';
+        hint.textContent = 'Máximo 30 archivos .docx por lote · Genera un .pdf por archivo';
+      } else {
+        btnPdf.classList.add('active');
+        btnDocx.classList.remove('active');
+        input.accept = '.pdf,application/pdf';
+        title.textContent = 'Arrastra tus archivos .pdf aquí o haz clic para elegir';
+        hint.textContent = 'Máximo 30 archivos .pdf por lote · Genera un .docx por archivo';
+      }
+      renderizarLista();
+    }
+
+    function agregarArchivos(archivosEntrantes) {
+      if (ejecutando || !archivosEntrantes || archivosEntrantes.length === 0) return;
+      var extEsperada = modoActual === 'docx2pdf' ? '.docx' : '.pdf';
+
+      var validos = [];
+      for (var i = 0; i < archivosEntrantes.length; i++) {
+        if (archivosEntrantes[i].name.toLowerCase().endsWith(extEsperada)) {
+          validos.push(archivosEntrantes[i]);
+        }
+      }
+
+      if (validos.length === 0) {
+        alert('Selecciona archivos ' + extEsperada + ' válidos.');
+        return;
+      }
+
+      var espacios = MAX_FILES - cola.length;
+      if (espacios <= 0) {
+        alert('Ya alcanzaste el límite de ' + MAX_FILES + ' archivos en fila.');
+        return;
+      }
+
+      var porAgregar = validos.slice(0, espacios);
+      if (validos.length > espacios) {
+        alert('Solo se agregaron ' + espacios + ' archivo(s) porque el máximo es ' + MAX_FILES + '.');
+      }
+
+      for (var j = 0; j < porAgregar.length; j++) {
+        cola.push({
+          file: porAgregar[j],
+          status: 'pending',
+          message: 'En espera'
+        });
+      }
+
+      renderizarLista();
+    }
+
+    function limpiarFila() {
+      if (ejecutando) return;
+      cola = [];
+      document.getElementById('progressBar').style.width = '0%';
+      renderizarLista();
+    }
+
+    function renderizarLista() {
+      document.getElementById('counter').textContent = cola.length + ' / ' + MAX_FILES + ' archivos en fila';
+      document.getElementById('clearBtn').disabled = ejecutando || cola.length === 0;
+      document.getElementById('startBtn').disabled = ejecutando || cola.length === 0;
+
+      var listaEl = document.getElementById('fileList');
+      listaEl.innerHTML = '';
+
+      for (var i = 0; i < cola.length; i++) {
+        var item = cola[i];
+        var li = document.createElement('li');
+        li.className = 'file-item';
+
+        var nombre = document.createElement('span');
+        nombre.className = 'file-name';
+        nombre.textContent = (i + 1) + '. ' + item.file.name;
+
+        var badge = document.createElement('span');
+        badge.className = 'badge st-' + item.status;
+        badge.textContent = item.message;
+
+        li.appendChild(nombre);
+        li.appendChild(badge);
+        listaEl.appendChild(li);
+      }
+    }
+
+    function nombreBase(nombreArchivo) {
+      return nombreArchivo.replace(/\.[^/.]+$/, '');
+    }
+
+    function descargarBlob(blob, nombreSalida) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = nombreSalida;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2500);
+    }
+
+    async function convertirUnDocxAPdf(file) {
+      if (!window.mammoth) throw new Error('Falta librería mammoth (sin internet o bloqueada)');
+      if (!window.jspdf) throw new Error('Falta librería jsPDF (sin internet o bloqueada)');
+
+      var jsPDF = window.jspdf.jsPDF;
+      var arrayBuffer = await file.arrayBuffer();
+      var extraido = await window.mammoth.extractRawText({ arrayBuffer: arrayBuffer });
+      var texto = (extraido.value || '').replace(/\r\n/g, '\n').trim() || '(Documento vacío)';
+
+      var doc = new jsPDF({ unit: 'pt', format: 'letter' });
+      var margen = 48;
+      var anchoMax = doc.internal.pageSize.getWidth() - margen * 2;
+      var altoPag = doc.internal.pageSize.getHeight();
+      var saltoLinea = 16;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(11);
+
+      var y = margen;
+      var lineas = doc.splitTextToSize(texto, anchoMax);
+
+      for (var i = 0; i < lineas.length; i++) {
+        if (y + saltoLinea > altoPag - margen) {
+          doc.addPage();
+          y = margen;
+        }
+        doc.text(lineas[i], margen, y);
+        y += saltoLinea;
+      }
+
+      descargarBlob(doc.output('blob'), nombreBase(file.name) + '.pdf');
+    }
+
+    async function convertirUnPdfADocx(file) {
+      if (!window.pdfjsLib) throw new Error('Falta librería pdf.js (sin internet o bloqueada)');
+      if (!window.docx) throw new Error('Falta librería docx (sin internet o bloqueada)');
+
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+      var arrayBuffer = await file.arrayBuffer();
+      var pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      var parrafos = [];
+
+      for (var numPag = 1; numPag <= pdf.numPages; numPag++) {
+        var pagina = await pdf.getPage(numPag);
+        var contenido = await pagina.getTextContent();
+
+        var filas = new Map();
+        for (var i = 0; i < contenido.items.length; i++) {
+          var it = contenido.items[i];
+          if (!it || typeof it.str !== 'string' || !it.str.trim()) continue;
+          var yKey = Math.round(it.transform[5] / 4) * 4;
+          if (!filas.has(yKey)) filas.set(yKey, []);
+          filas.get(yKey).push({ x: it.transform[4], str: it.str });
+        }
+
+        var ysOrdenadas = Array.from(filas.keys()).sort(function (a, b) { return b - a; });
+        var lineasPagina = ysOrdenadas.map(function (y) {
+          return filas.get(y)
+            .sort(function (a, b) { return a.x - b.x; })
+            .map(function (seg) { return seg.str; })
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        }).filter(Boolean);
+
+        parrafos.push(
+          new window.docx.Paragraph({
+            children: [new window.docx.TextRun({ text: '--- Página ' + numPag + ' ---', bold: true })],
+            spacing: { before: 160, after: 80 }
+          })
+        );
+
+        if (lineasPagina.length === 0) {
+          parrafos.push(
+            new window.docx.Paragraph({
+              children: [new window.docx.TextRun('(Sin texto extraíble en esta página)')],
+              spacing: { after: 120 }
+            })
+          );
+        } else {
+          for (var j = 0; j < lineasPagina.length; j++) {
+            parrafos.push(
+              new window.docx.Paragraph({
+                children: [new window.docx.TextRun(lineasPagina[j])],
+                spacing: { after: 80 }
+              })
+            );
+          }
+        }
+      }
+
+      var wordDoc = new window.docx.Document({
+        sections: [{ children: parrafos }]
+      });
+
+      var docxBlob = await window.docx.Packer.toBlob(wordDoc);
+      descargarBlob(docxBlob, nombreBase(file.name) + '.docx');
+    }
+
+    async function iniciarConversion() {
+      if (ejecutando || cola.length === 0) return;
+      ejecutando = true;
+      renderizarLista();
+
+      var terminados = 0;
+
+      for (var i = 0; i < cola.length; i++) {
+        var item = cola[i];
+        item.status = 'working';
+        item.message = 'Convirtiendo (' + (i + 1) + '/' + cola.length + ')...';
+        renderizarLista();
+
+        try {
+          if (modoActual === 'docx2pdf') {
+            await convertirUnDocxAPdf(item.file);
+          } else {
+            await convertirUnPdfADocx(item.file);
+          }
+          item.status = 'done';
+          item.message = 'Descargado';
+        } catch (err) {
+          console.error(err);
+          item.status = 'error';
+          item.message = err && err.message ? err.message : 'Error al convertir';
+        }
+
+        terminados++;
+        document.getElementById('progressBar').style.width = Math.round((terminados / cola.length) * 100) + '%';
+        renderizarLista();
+
+        await new Promise(function (r) { setTimeout(r, 300); });
+      }
+
+      ejecutando = false;
+      renderizarLista();
+    }
+  </script>
+
+  <!-- Librerías cargadas al final para que nunca bloqueen la interfaz -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+</body>
+</html>
